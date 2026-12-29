@@ -30,6 +30,10 @@
     {
       "src": "api/news_handler.py",
       "use": "@vercel/python"
+    },
+    {
+      "src": "api/mini_handler.py",
+      "use": "@vercel/python"
     }
   ],
   "routes": [
@@ -40,6 +44,10 @@
     {
       "src": "/api/dias-rojo",
       "dest": "/api/dias_rojo_handler.py"
+    },
+    {
+      "src": "/api/mini",
+      "dest": "/api/mini_handler.py"
     },
     {
       "src": "/api/score",
@@ -60,6 +68,10 @@
     {
       "src": "/api/news",
       "dest": "/api/news_handler.py"
+    },
+    {
+      "src": "/mini",
+      "dest": "/frontend/mini.html"
     },
     {
       "src": "/(.*)",
