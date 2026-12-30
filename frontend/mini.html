@@ -24,6 +24,25 @@
   .card .val{font-size:30px;font-weight:600;margin:6px 0 2px;font-variant-numeric:tabular-nums}
   .card .fch{color:var(--dim);font-size:11px}
   .card .fch.viejo{color:var(--warn)}
+  .card.ayuda{cursor:help}
+  .card.ayuda:hover,.card.ayuda:focus{border-color:#4d7fc4;outline:none}
+  .q{display:inline-flex;align-items:center;justify-content:center;
+     width:13px;height:13px;margin-left:5px;border-radius:50%;
+     border:1px solid var(--dim);color:var(--dim);
+     font-size:9px;line-height:1;vertical-align:middle}
+  .card.ayuda:hover .q,.card.ayuda:focus .q{border-color:#4d7fc4;color:#79a6e8}
+  /* ventanita de explicacion */
+  #velo{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;
+        align-items:center;justify-content:center;padding:18px;z-index:50}
+  #velo.abierto{display:flex}
+  #tip{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+       padding:20px;max-width:430px;width:100%}
+  #tip-tit{color:var(--warn);font-weight:600;margin-bottom:9px;font-size:15px}
+  #tip-txt{color:#c9d1d9;font-size:14px;line-height:1.65}
+  #tip-cerrar{margin-top:16px;background:none;border:1px solid var(--line);
+              color:var(--dim);padding:5px 14px;border-radius:5px;
+              cursor:pointer;font-size:12px;font-family:inherit}
+  #tip-cerrar:hover{color:var(--txt);border-color:var(--dim)}
   h2{font-size:14px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;
      margin:26px 0 10px;font-weight:600}
   table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
@@ -54,6 +73,14 @@
   <footer id="pie"></footer>
 </div>
 
+<div id="velo">
+  <div id="tip" role="dialog" aria-modal="true" aria-labelledby="tip-tit">
+    <div id="tip-tit"></div>
+    <div id="tip-txt"></div>
+    <button id="tip-cerrar" type="button">Cerrar</button>
+  </div>
+</div>
+
 <script>
 // Los datos entran por /api/mini, que consulta la tabla del lado del servidor.
 // Aqui no hay ninguna llave, a proposito: ver el comentario de mini_handler.py.
@@ -67,7 +94,55 @@ function diasEntre(a, b){
   return Math.round(ms / 86400000);
 }
 
-function tarjeta(lbl, val, fechaDato, fechaSnap, suf){
+// Que es cada casillero y, sobre todo, que significa cuando se mueve.
+// Mismo gesto que el Observatorio: el cursor encima lo dice, el clic lo abre.
+const TIPS = {
+  carry_us: ["Carry MX\u2013US",
+    "Lo que paga Banxico menos lo que paga la Fed. Es el iman que mantiene el " +
+    "dinero extranjero parado en pesos: mientras Mexico pague bastante mas que " +
+    "Estados Unidos, conviene quedarse. Cuando el diferencial se achica -porque " +
+    "Banxico baja o porque la Fed sube- el iman se afloja y el peso pierde piso."],
+
+  carry_jpy: ["Carry MX\u2013JPY",
+    "Lo que paga Banxico menos lo que paga el Banco de Japon. Durante anos se " +
+    "pidio prestado en yenes, que no costaban casi nada, para meterlo en pesos y " +
+    "cobrar la diferencia. Cuando Japon sube su tasa, ese negocio se encoge y el " +
+    "dinero se devuelve de golpe: eso fue lo que tumbo al peso en agosto de 2024. " +
+    "El BoJ viene subiendo y dice que va a seguir, asi que este numero hay que " +
+    "verlo bajar."],
+
+  fix: ["FIX",
+    "El tipo de cambio oficial de Banxico, el que cuenta para efectos fiscales y " +
+    "para las escrituras. Banxico lo publica cerca del mediodia y rige al dia " +
+    "habil siguiente, por eso el dato nunca es de este instante. Si sube, el peso " +
+    "se esta debilitando."],
+
+  banxico: ["Tasa de Banxico",
+    "La tasa objetivo: el costo del dinero en Mexico. Es el lado mexicano de los " +
+    "dos carries de arriba."],
+
+  fed: ["Fed, techo del rango",
+    "El costo del dinero en Estados Unidos, tomando el techo del rango que fija la " +
+    "Fed. Es la vara contra la que se mide todo lo demas."],
+
+  boj: ["Tasa del Banco de Japon",
+    "Estuvo en cero o en negativo durante decadas, que es lo que hizo posible el " +
+    "carry trade del yen. Ahora va de salida de esa era. Cada alza suya aprieta el " +
+    "carry MX\u2013JPY."],
+
+  vix: ["VIX",
+    "El indice del miedo de Wall Street: la volatilidad que el mercado espera del " +
+    "S&P 500. Arriba de 25 esta nervioso, arriba de 35 es panico. Cuando brinca, " +
+    "el dinero huye de lo riesgoso, y el peso cuenta como riesgoso."],
+
+  hyg_lqd: ["HYG / LQD",
+    "Bono basura contra bono de buena calidad. Cuando los inversionistas se " +
+    "asustan sueltan primero lo basura, asi que esta razon cae antes de que se " +
+    "note en otro lado. Es termometro de credito y suele avisar antes que las " +
+    "acciones. Si se desploma, algo se esta rompiendo."]
+};
+
+function tarjeta(lbl, val, fechaDato, fechaSnap, suf, clave){
   const v = val === null ? "&mdash;" : val + (suf || "");
   let pie = "", cls = "";
   if (fechaDato){
@@ -75,7 +150,17 @@ function tarjeta(lbl, val, fechaDato, fechaSnap, suf){
     pie = "dato del " + fechaDato + (d > 0 ? " (" + d + "d)" : "");
     if (d >= 2) cls = " viejo";
   }
-  return '<div class="card"><div class="lbl">' + lbl + '</div>' +
+  let attr = "", marca = "";
+  if (clave && TIPS[clave]){
+    // El title se escapa porque viaja dentro de un atributo.
+    const t = TIPS[clave][1].replace(/"/g, "&quot;");
+    attr = ' class="card ayuda" tabindex="0" role="button"' +
+           ' title="' + t + '" data-tip="' + clave + '"';
+    marca = '<span class="q">?</span>';
+  } else {
+    attr = ' class="card"';
+  }
+  return '<div' + attr + '><div class="lbl">' + lbl + marca + '</div>' +
          '<div class="val">' + v + '</div>' +
          '<div class="fch' + cls + '">' + pie + '</div></div>';
 }
@@ -122,15 +207,15 @@ function pinta(filas){
   }
 
   let html = '<div class="grid">';
-  html += tarjeta("Carry MX&ndash;US",  n(u.carry_mx_us),  null, f, " pts");
-  html += tarjeta("Carry MX&ndash;JPY", n(u.carry_mx_jpy), null, f, " pts");
-  html += tarjeta("FIX",       n(u.fix, 4),    u.fix_fecha_dato, f);
-  html += tarjeta("Banxico",   n(u.banxico_target), null, f, "%");
-  html += tarjeta("Fed techo", n(u.fed_upper), null, f, "%");
-  html += tarjeta("BoJ",       n(u.boj_rate),  null, f, "%");
-  html += tarjeta("VIX",       n(u.vix),       fd("vix"),  f);
+  html += tarjeta("Carry MX&ndash;US",  n(u.carry_mx_us),  null, f, " pts", "carry_us");
+  html += tarjeta("Carry MX&ndash;JPY", n(u.carry_mx_jpy), null, f, " pts", "carry_jpy");
+  html += tarjeta("FIX",       n(u.fix, 4),    u.fix_fecha_dato, f, "",  "fix");
+  html += tarjeta("Banxico",   n(u.banxico_target), null, f, "%", "banxico");
+  html += tarjeta("Fed techo", n(u.fed_upper), null, f, "%", "fed");
+  html += tarjeta("BoJ",       n(u.boj_rate),  null, f, "%", "boj");
+  html += tarjeta("VIX",       n(u.vix),       fd("vix"),  f, "",  "vix");
   html += tarjeta("HYG / LQD", (u.hyg && u.lqd) ? (u.hyg / u.lqd).toFixed(4) : null,
-                               fd("hyg"), f);
+                               fd("hyg"), f, "", "hyg_lqd");
   html += '</div>';
 
   // ---- historial
@@ -167,6 +252,39 @@ function pinta(filas){
     filas.length + " cortes, del " + filas[0].fecha + " al " + f +
     " \u00b7 leido de mini_daily";
 }
+
+// ---- la ventanita de explicacion ------------------------------------------
+// Un solo escucha en el documento, en vez de uno por tarjeta: las tarjetas se
+// crean despues de que llegan los datos, y asi no hay que re-enganchar nada.
+const velo = document.getElementById("velo");
+
+function abreTip(clave){
+  const t = TIPS[clave];
+  if (!t) return;
+  // textContent, no innerHTML: aunque los textos son constantes de este
+  // archivo, no se abre esa puerta por comodidad.
+  document.getElementById("tip-tit").textContent = t[0];
+  document.getElementById("tip-txt").textContent = t[1];
+  velo.classList.add("abierto");
+  document.getElementById("tip-cerrar").focus();
+}
+function cierraTip(){ velo.classList.remove("abierto"); }
+
+document.addEventListener("click", e => {
+  const c = e.target.closest("[data-tip]");
+  if (c){ abreTip(c.getAttribute("data-tip")); return; }
+  // clic fuera del recuadro, o en Cerrar
+  if (e.target === velo || e.target.id === "tip-cerrar") cierraTip();
+});
+// Enter o espacio sobre una tarjeta enfocada, y Escape para salir.
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape"){ cierraTip(); return; }
+  if (e.key === "Enter" || e.key === " "){
+    const c = document.activeElement && document.activeElement.closest
+            ? document.activeElement.closest("[data-tip]") : null;
+    if (c){ e.preventDefault(); abreTip(c.getAttribute("data-tip")); }
+  }
+});
 
 fetch(ORIGEN)
   .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(r.status + " " + t); }))
