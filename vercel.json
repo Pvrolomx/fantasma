@@ -4,6 +4,10 @@
     {
       "path": "/api/alert",
       "schedule": "45 12 * * *"
+    },
+    {
+      "path": "/api/mini-alert",
+      "schedule": "40 22 * * *"
     }
   ],
   "builds": [
@@ -34,6 +38,10 @@
     {
       "src": "api/mini_handler.py",
       "use": "@vercel/python"
+    },
+    {
+      "src": "api/mini_alert.py",
+      "use": "@vercel/python"
     }
   ],
   "routes": [
@@ -44,6 +52,10 @@
     {
       "src": "/api/dias-rojo",
       "dest": "/api/dias_rojo_handler.py"
+    },
+    {
+      "src": "/api/mini-alert",
+      "dest": "/api/mini_alert.py"
     },
     {
       "src": "/api/mini",

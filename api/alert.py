@@ -1,6 +1,11 @@
 """
-FANTASMA Alert Endpoint v3
-Email minimalista (score + link) + Telegram (score + senales + link).
+FANTASMA Alert Endpoint v4
+Telegram diario (score + senales + link) y correo SOLO cuando hay algo que
+decir: score en amarillo o rojo, o senal critica disparada.
+
+El correo del "todo bien" diario se retiro el 31-dic-2026: ese lugar lo toma
+el correo del Mini (mini_alert.py, 16:40). Aqui queda la alarma, no el parte
+de rutina.
 Cron: 6:45 AM PV (12:45 UTC)
 Actualizado: 22 Apr 2026 por CD71
 """
@@ -130,16 +135,36 @@ class handler(BaseHTTPRequestHandler):
         red_count = dr.get("currently_red", 0)
         red_total = dr.get("total_monitored", 0)
 
-        # --- EMAIL: una sola linea + link ---
-        if score >= 60:
-            email_subj = f"🚨 FANTASMA {score}/100 — {level} — ACCION REQUERIDA"
-        elif score >= 40:
-            email_subj = f"⚠️ FANTASMA {score}/100 — {level}"
-        else:
-            email_subj = f"✅ FANTASMA {score}/100 — {level}"
+        # Se calcula antes que el correo: de esto depende si el correo sale.
+        critical = check_critical_signals(data)
 
-        email_body = f"{em} Score: {score}/100 — {level}\n{DASHBOARD}"
-        send_email(email_subj, email_body)
+        # --- EMAIL: SOLO CUANDO HAY ALGO QUE DECIR ---------------------------
+        # El resumen diario del Observatorio dejo de mandarse por correo el
+        # 31-dic-2026, por decision de Rolo: ese lugar lo toma ahora el correo
+        # del Mini (mini_alert.py, 16:40). Lo que NO se apago es la alarma:
+        # si el score sube a amarillo o rojo, o si se dispara una senal
+        # critica (VIX>35, peso cayendo >2% en el dia, Brent>110), el correo
+        # sale igual que siempre. La red de seguridad se queda; el ruido
+        # diario del "todo bien" es el que se va.
+        # El Telegram NO se toco: sigue llegando diario.
+        if score >= 40 or critical:
+            if score >= 60:
+                email_subj = f"🚨 FANTASMA {score}/100 — {level} — ACCION REQUERIDA"
+            elif score >= 40:
+                email_subj = f"⚠️ FANTASMA {score}/100 — {level}"
+            else:
+                # Score bajo pero con senal critica: el score no lo refleja y
+                # por eso se avisa, diciendo cual se disparo.
+                email_subj = f"🚨 FANTASMA — senal critica (score {score}/100)"
+
+            cuerpo = [f"{em} Score: {score}/100 — {level}"]
+            for c in critical:
+                cuerpo.append(f"⚠️ {c['signal']}: {c['value']} — {c['msg']}")
+            cuerpo.append(DASHBOARD)
+            send_email(email_subj, "\n".join(cuerpo))
+            results["email"] = "enviado"
+        else:
+            results["email"] = "omitido: score bajo y sin senales criticas"
 
         # --- TELEGRAM: score + senales activas + link ---
         tg_lines = [f"{em} *FANTASMA* — {today}",
@@ -152,8 +177,7 @@ class handler(BaseHTTPRequestHandler):
         tg_lines.append(f"Dias rojo: {red_count}/{red_total}")
         tg_lines.append(f"[Ver dashboard]({DASHBOARD})")
 
-        # Si hay criticas, agregar alerta
-        critical = check_critical_signals(data)
+        # Si hay criticas, agregar alerta (ya se calcularon arriba)
         if critical:
             tg_lines.insert(1, "🚨 *ALERTA CRITICA*")
             for c in critical:
