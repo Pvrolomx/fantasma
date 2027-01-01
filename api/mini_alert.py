@@ -50,8 +50,14 @@ def traer():
 
 
 def send_email(subject, texto, html):
+    # Falta de llave es un FALLO, no un "saltado" silencioso. La version
+    # anterior devolvia {"skipped": ...} y quien llamaba solo miraba si venia
+    # la palabra "error": daba el envio por bueno y reportaba ok sin haber
+    # mandado nada. Asi se dijo "envio: ok" el 31-dic mientras el correo no
+    # salia. Ver [[regla-cero-fabricado-por-error-silenciado]].
     if not RESEND_API_KEY:
-        return {"skipped": "RESEND_API_KEY no configurada"}
+        return {"error": "RESEND_API_KEY no esta configurada en este proyecto "
+                         "de Vercel: no se mando nada"}
     payload = json.dumps({
         "from": ALERT_FROM,
         "to": [ALERT_TO],
@@ -231,11 +237,21 @@ class handler(BaseHTTPRequestHandler):
 
                 r = send_email(asunto, texto, html)
                 salida["asunto"] = asunto
-                salida["envio"] = "error" if "error" in r else "ok"
-                if "error" in r:
-                    salida["detalle"] = r["error"]
+                # Solo se declara enviado si Resend devolvio el id del mensaje.
+                # Cualquier otra respuesta es un fallo, se llame como se llame:
+                # no se vuelve a decir ok sin prueba de que salio.
+                if r.get("id"):
+                    salida["envio"] = "ok"
+                    salida["id_resend"] = r["id"]
+                else:
+                    salida["envio"] = "FALLO"
+                    salida["detalle"] = r.get("error") or ("respuesta inesperada "
+                                                           "de Resend: " + str(r)[:200])
 
-            codigo = 200
+            # Un envio fallido tiene que verse como fallo tambien en el panel de
+            # Vercel. Con 200 el cron quedaba registrado como exitoso aunque no
+            # hubiera salido ningun correo.
+            codigo = 500 if salida.get("envio") == "FALLO" else 200
         except Exception as e:
             salida["error"] = str(e)
             codigo = 500
