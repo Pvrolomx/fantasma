@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import urllib.request
+import urllib.error
 
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 RESEND_URL = "https://api.resend.com/emails"
@@ -72,6 +73,15 @@ def send_email(subject, texto, html):
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        # Resend explica el motivo en el CUERPO de la respuesta. Sin leerlo, un
+        # 403 solo dice "Forbidden" y hay que adivinar entre dominio no
+        # verificado, llave restringida a otro dominio o permiso insuficiente.
+        try:
+            detalle = e.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            detalle = ""
+        return {"error": "HTTP %s: %s" % (e.code, detalle or e.reason)}
     except Exception as e:
         return {"error": str(e)}
 
