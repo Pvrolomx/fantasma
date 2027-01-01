@@ -13,11 +13,14 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 import urllib.request
+import urllib.error
 from datetime import datetime
 
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 RESEND_URL = "https://api.resend.com/emails"
-ALERT_TO = "pvrolomx@yahoo.com.mx"
+# El destinatario sale de Vercel, no del codigo: este repo es PUBLICO y la
+# direccion personal no tiene por que quedar indexada en GitHub.
+ALERT_TO = os.environ.get("ALERT_TO", "")
 ALERT_FROM = "FANTASMA Observatorio <info@expatadvisormx.com>"
 DASHBOARD = "https://fantasma.duendes.app"
 
@@ -44,7 +47,11 @@ def get_score():
 
 def send_email(subject, message):
     if not RESEND_API_KEY:
-        return {"skipped": "RESEND_API_KEY no configurada"}
+        # Falta de llave es un FALLO, no un "saltado" silencioso: con
+        # {"skipped"} quien llamaba daba el envio por bueno.
+        return {"error": "RESEND_API_KEY no esta configurada: no se mando nada"}
+    if not ALERT_TO:
+        return {"error": "ALERT_TO no esta configurada en Vercel: no hay a quien mandar"}
     payload = json.dumps({
         "from": ALERT_FROM,
         "to": [ALERT_TO],
@@ -54,11 +61,25 @@ def send_email(subject, message):
     req = urllib.request.Request(
         RESEND_URL,
         data=payload,
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + RESEND_API_KEY}
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + RESEND_API_KEY,
+                 # Sin User-Agent, urllib se anuncia como "Python-urllib/3.12" y
+                 # el Cloudflare de Resend corta con 403 "error code: 1010"
+                 # antes de que Resend vea la peticion. Medido el 1-ene-2027.
+                 "User-Agent": "fantasma-observatorio/1.0",
+                 "Accept": "application/json"}
     )
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        # El motivo va en el cuerpo, no en el codigo: un 403 a secas no
+        # distingue entre llave mala y bloqueo de Cloudflare.
+        try:
+            detalle = e.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            detalle = ""
+        return {"error": "HTTP %s: %s" % (e.code, detalle or e.reason)}
     except Exception as e:
         return {"error": str(e)}
 
@@ -161,8 +182,16 @@ class handler(BaseHTTPRequestHandler):
             for c in critical:
                 cuerpo.append(f"⚠️ {c['signal']}: {c['value']} — {c['msg']}")
             cuerpo.append(DASHBOARD)
-            send_email(email_subj, "\n".join(cuerpo))
-            results["email"] = "enviado"
+            # Solo se declara enviado si Resend devolvio el id del mensaje.
+            # Antes se escribia "enviado" sin mirar la respuesta, que es como
+            # este archivo paso meses sin entregar una alarma sin avisar.
+            r_mail = send_email(email_subj, "\n".join(cuerpo))
+            if r_mail.get("id"):
+                results["email"] = "enviado"
+                results["email_id"] = r_mail["id"]
+            else:
+                results["email"] = "FALLO"
+                results["email_detalle"] = r_mail.get("error") or str(r_mail)[:200]
         else:
             results["email"] = "omitido: score bajo y sin senales criticas"
 

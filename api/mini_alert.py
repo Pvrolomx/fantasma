@@ -21,7 +21,9 @@ import urllib.error
 
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 RESEND_URL = "https://api.resend.com/emails"
-ALERT_TO = os.environ.get("MINI_ALERT_TO", "pvrolomx@yahoo.com.mx")
+# Sale de Vercel, no del codigo: este repo es PUBLICO. Cae en ALERT_TO para
+# no tener que poner la misma direccion dos veces.
+ALERT_TO = os.environ.get("MINI_ALERT_TO") or os.environ.get("ALERT_TO", "")
 ALERT_FROM = "FANTASMA Mini <info@expatadvisormx.com>"
 PAGINA = "https://fantasma.duendes.app/mini"
 ORIGEN = "https://fantasma.duendes.app/api/mini?dias=3"
@@ -59,6 +61,8 @@ def send_email(subject, texto, html):
     if not RESEND_API_KEY:
         return {"error": "RESEND_API_KEY no esta configurada en este proyecto "
                          "de Vercel: no se mando nada"}
+    if not ALERT_TO:
+        return {"error": "ALERT_TO no esta configurada en Vercel: no hay a quien mandar"}
     payload = json.dumps({
         "from": ALERT_FROM,
         "to": [ALERT_TO],
@@ -69,7 +73,13 @@ def send_email(subject, texto, html):
     req = urllib.request.Request(
         RESEND_URL, data=payload,
         headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + RESEND_API_KEY})
+                 "Authorization": "Bearer " + RESEND_API_KEY,
+                 # Sin esto, urllib se anuncia como "Python-urllib/3.12" y el
+                 # Cloudflare que protege a Resend corta la peticion con un 403
+                 # "error code: 1010" (firma del cliente), antes de que Resend
+                 # la vea. La llave y el dominio no tienen nada que ver.
+                 "User-Agent": "fantasma-mini/1.0",
+                 "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode())
